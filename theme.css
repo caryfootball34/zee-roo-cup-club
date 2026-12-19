@@ -1,0 +1,62 @@
+/* ============================================================
+   THEME: Gas Station
+   Swap this whole file (plus the words in config.js) to re-theme.
+   ============================================================ */
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&family=Share+Tech+Mono&display=swap');
+
+:root {
+  --bg: #f4f1ec;
+  --surface: #ffffff;
+  --surface-2: #faf7f2;
+  --ink: #1d1d1f;
+  --muted: #6b6762;
+  --line: #e4ded4;
+
+  --brand: #d9262c;        /* canopy red */
+  --brand-ink: #ffffff;
+  --brand-2: #f47b20;      /* pump orange */
+  --accent: #ffc72c;       /* sign yellow */
+  --win: #1f8a4c;
+  --loss: #c22d2d;
+
+  --sign-bg: #141414;      /* LED price sign */
+  --sign-digit: #ff4b2b;
+  --sign-digit-2: #ffb020;
+
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.06);
+
+  --font-display: 'Bebas Neue', Impact, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-digits: 'Share Tech Mono', ui-monospace, monospace;
+}
+
+/* Canopy: red band with orange/yellow stripes underneath */
+.hero {
+  background: var(--brand);
+  color: var(--brand-ink);
+  box-shadow: inset 0 -10px 0 var(--brand-2), inset 0 -16px 0 var(--accent);
+  padding-bottom: 28px;
+}
+.hero-title { letter-spacing: 1.5px; }
+.hero-tagline { opacity: .92; }
+.phase-chip { background: var(--accent); color: var(--ink); }
+
+/* Tabs look like pump buttons */
+.tabs { background: #222; }
+.tab { color: #ddd; }
+.tab[aria-selected="true"] { background: var(--brand-2); color: #fff; }
+
+/* Ticker cards look like price signs */
+.tick { background: var(--sign-bg); color: #eee; border: 2px solid #2c2c2c; }
+.tick .num { color: var(--sign-digit); text-shadow: 0 0 6px rgba(255,75,43,.55); }
+.tick .lead .num { color: var(--sign-digit-2); text-shadow: 0 0 6px rgba(255,176,32,.6); }
+.tick-week { background: var(--accent); color: var(--ink); }
+
+.section-title::before {
+  content: ""; display: inline-block; width: 10px; height: 22px; margin-right: 8px;
+  vertical-align: -3px; background: linear-gradient(var(--brand) 50%, var(--brand-2) 50%);
+  border-radius: 2px;
+}
+.pick-card { border-top: 6px solid var(--brand); }
+.champ { background: var(--accent); }
