@@ -90,11 +90,24 @@ function personName(id, lg) {
   const fn = (m.firstName || '').trim();
   return fn ? fn[0].toUpperCase() + fn.slice(1) : m.displayName;
 }
+// Display name for a team: its team name that season (falls back to the owner's name)
 function mgr(teamId, lg = S.lg) {
   const t = lg.teams[teamId];
   if (!t) return 'TBD';
+  return t.name || ownerNames(teamId, lg);
+}
+function ownerNames(teamId, lg = S.lg) {
+  const t = lg.teams[teamId];
+  if (!t) return '';
   const ids = t.owners.length ? t.owners : [t.owner];
   return ids.map(id => personName(id, lg)).join(' & ');
+}
+// For all-time tables keyed by owner: their most recent team name
+function ownerTeamName(owner) {
+  const lg = [S.lg, ...Object.values(S.history).sort((a, b) => b.season - a.season)]
+    .find(l => Object.values(l.teams).some(t => t.owner === owner));
+  const t = lg && Object.values(lg.teams).find(t => t.owner === owner);
+  return t ? t.name : personName(owner);
 }
 
 function weekLabel(mp, lg = S.lg) {
@@ -518,7 +531,7 @@ function muCard(m) {
   const side = (s, isW) => {
     const t = lg.teams[s.teamId];
     return `<div class="mu-team ${isW ? 'winner' : ''}">${logo(t)}
-      <span style="min-width:0"><div class="tname">${esc(mgr(s.teamId))}</div><div class="tsub">${esc(t ? t.name : '')}${t && t.seed ? ' · #' + t.seed : ''} · ${t ? t.rec.wins + '-' + t.rec.losses : ''}</div></span>
+      <span style="min-width:0"><div class="tname">${esc(mgr(s.teamId))}</div><div class="tsub">${esc(ownerNames(s.teamId))}${t && t.seed ? ' · #' + t.seed : ''} · ${t ? t.rec.wins + '-' + t.rec.losses : ''}</div></span>
       <span class="score"><span class="num">${f2(s.score)}</span><div class="proj">proj ${f1(s.proj)}</div></span></div>`;
   };
   if (!m.away) {
@@ -596,7 +609,7 @@ function bTeam(s, cell) {
   const t = S.lg.teams[s.teamId];
   const showScore = !cell.placeholder && !cell.bye && (s.score > 0 || !cell.live);
   return `<div class="bteam ${cell.winner === s.teamId ? 'w' : ''}"><span class="seed">${t && t.seed ? t.seed : ''}</span>
-    <span class="bn" title="${esc(t ? t.name : '')}">${esc(mgr(s.teamId))}</span>
+    <span class="bn" title="${esc(ownerNames(s.teamId))}">${esc(mgr(s.teamId))}</span>
     <span class="num">${showScore ? f1(s.score) : ''}</span></div>`;
 }
 function bracketHTML(cols, withChamp) {
@@ -620,8 +633,8 @@ function viewBracket() {
     const seeds = Object.values(lg.teams).filter(t => t.seed && t.seed <= lg.playoffTeams).sort((a, b) => a.seed - b.seed);
     return `<h2 class="section-title">${esc(T.bracketTab)}</h2>
       <p class="muted">Playoffs start ${esc(weekLabel(lg.reg + 1).toLowerCase())} (NFL week ${lg.reg + 1}). If the season ended today:</p>
-      <div class="card"><table><thead><tr><th>Seed</th><th>Manager</th><th>Team</th><th class="r">Record</th></tr></thead><tbody>
-      ${seeds.map(t => `<tr><td>${t.seed}</td><td><b>${esc(mgr(t.id))}</b></td><td>${esc(t.name)}</td><td class="r">${t.rec.wins}-${t.rec.losses}</td></tr>`).join('')}
+      <div class="card"><table><thead><tr><th>Seed</th><th>Team</th><th>Manager</th><th class="r">Record</th></tr></thead><tbody>
+      ${seeds.map(t => `<tr><td>${t.seed}</td><td><b>${esc(mgr(t.id))}</b></td><td>${esc(ownerNames(t.id))}</td><td class="r">${t.rec.wins}-${t.rec.losses}</td></tr>`).join('')}
       </tbody></table></div>`;
   }
   const place = bracketCols(lg, 'WINNERS_CONSOLATION_LADDER');
@@ -705,11 +718,11 @@ function viewManagers() {
         const h = h2hFor(t.owner);
         h2h = `<table class="h2h"><thead><tr><th>Vs</th><th class="r">W-L</th></tr></thead><tbody>${Object.entries(h)
           .sort((a, b) => (b[1].w - b[1].l) - (a[1].w - a[1].l))
-          .map(([o, r]) => `<tr><td>${esc(personName(o))}</td><td class="r num">${r.w}-${r.l}</td></tr>`).join('')}</tbody></table>`;
+          .map(([o, r]) => `<tr><td>${esc(ownerTeamName(o))}</td><td class="r num">${r.w}-${r.l}</td></tr>`).join('')}</tbody></table>`;
       } else if (open) h2h = `<div class="muted small">Loading history…</div>`;
       return `<div class="card pad">
         <div class="mgr-head">${logo(t)}<div style="min-width:0"><div class="mgr-name">${esc(mgr(t.id))}</div>
-          <div class="tsub">${esc(t.name)}${t.seed ? ' · #' + t.seed + ' seed' : ''}</div></div></div>
+          <div class="tsub">${esc(ownerNames(t.id))}${t.seed ? ' · #' + t.seed + ' seed' : ''}</div></div></div>
         <div class="stats">
           <div class="stat"><b>${t.rec.wins}-${t.rec.losses}</b><span>Record</span></div>
           <div class="stat"><b>${f1(t.rec.pointsFor)}</b><span>Points</span></div>
@@ -783,8 +796,8 @@ function viewHistory() {
     <h3 class="sub-title">League records</h3>
     <div class="grid grid-3">${recs.map(r => `<div class="card rec"><div class="rl">${esc(r.l)}</div><div class="rv">${esc(r.v)}</div><div class="rw">${esc(r.w)}</div></div>`).join('')}</div>
     <h3 class="sub-title">All-time standings</h3>
-    <div class="card table-wrap"><table><thead><tr><th>Manager</th><th class="r">Seasons</th><th class="r">W-L</th><th class="r">Win %</th><th class="r">Points</th><th class="r">Playoffs</th><th class="r">Titles</th></tr></thead><tbody>
-      ${allRows.map(r => `<tr><td><b>${esc(personName(r.owner))}</b></td><td class="r">${r.seasons}</td><td class="r num">${r.w}-${r.l}</td>
+    <div class="card table-wrap"><table><thead><tr><th>Team</th><th class="r">Seasons</th><th class="r">W-L</th><th class="r">Win %</th><th class="r">Points</th><th class="r">Playoffs</th><th class="r">Titles</th></tr></thead><tbody>
+      ${allRows.map(r => `<tr><td><b>${esc(ownerTeamName(r.owner))}</b></td><td class="r">${r.seasons}</td><td class="r num">${r.w}-${r.l}</td>
         <td class="r num">${(r.w / ((r.w + r.l) || 1) * 100).toFixed(0)}%</td><td class="r num">${f1(r.pf)}</td><td class="r">${r.playoffs}</td><td class="r">${r.titles ? '🥤'.repeat(r.titles) : '0'}</td></tr>`).join('')}
     </tbody></table></div>
     <p class="small muted">ESPN only shares the seasons this league had public, so stats cover ${[...apiYears].sort().join(', ')}. Older seasons are filled in by hand below.</p>`}
