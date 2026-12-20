@@ -61,7 +61,12 @@ window.ZRC_CONFIG = {
       { label: "Runner-up", key: "runnerUp",   percent: 20 },
       { label: "3rd place", key: "thirdPlace", percent: 10 }
     ],
-    lastPlacePunishment: ""
+    /* who: "regSeasonLast" = last in the regular season standings,
+            "finalLast"     = last in the final standings (after the playoffs) */
+    punishments: [
+      { title: "The Beer Mile",     who: "regSeasonLast", description: "Chug a beer before each quarter mile." },
+      { title: "The Tall-Boy Lap",  who: "finalLast",     description: "Chug a tall boy, then run a lap." }
+    ]
   },
 
   /* ---------- League rules ----------

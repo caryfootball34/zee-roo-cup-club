@@ -711,6 +711,34 @@ function payoutSeasons() {
   return out.sort((a, b) => b.season - a.season);
 }
 
+// Who's on the hook for each punishment this season
+function punishmentsHTML(lg, sm) {
+  const list = (CFG.winnings && CFG.winnings.punishments) || [];
+  if (!list.length) return `<div class="empty">Punishments to be announced.</div>`;
+  const regDone = lg.currentMp > lg.reg || seasonOver(lg);
+  const ids = Object.values(lg.teams);
+  const regLast = regDone ? ids.find(t => t.seed === lg.size) : null;
+  // until it's settled, show who's currently at the bottom of the standings
+  const regNow = ids.slice().sort((a, b) => (a.rec.wins - b.rec.wins) || (a.rec.pointsFor - b.rec.pointsFor))[0];
+  return `<div class="grid grid-2">${list.map(p => {
+    let who = '', note = '';
+    if (p.who === 'regSeasonLast') {
+      if (regLast) { who = regLast.id; note = `Last in the ${lg.season} regular season (${regLast.rec.wins}-${regLast.rec.losses})`; }
+      else if (regNow) note = `Currently last: ${mgr(regNow.id)} (${regNow.rec.wins}-${regNow.rec.losses}). Settled after ${weekLabel(lg.reg)}.`;
+    } else if (p.who === 'finalLast') {
+      if (sm.lastPlace) { who = sm.lastPlace; note = `Last in the ${lg.season} final standings`; }
+      else note = `Decided by the final standings once ${T.toiletBowl} is over.`;
+    }
+    return `<div class="card pad punish ${who ? 'decided' : ''}">
+      <div class="punish-title">${esc(p.title)}</div>
+      <p style="margin:2px 0 10px">${esc(p.description || '')}</p>
+      <div class="small muted" style="text-transform:uppercase;font-weight:800;letter-spacing:.5px">On the hook</div>
+      <div class="punish-who">${who ? esc(mgr(who)) : 'TBD'}</div>
+      ${note ? `<div class="small muted">${esc(note)}</div>` : ''}
+    </div>`;
+  }).join('')}</div>`;
+}
+
 function viewWinnings() {
   const lg = S.lg, w = CFG.winnings || {};
   const buyIn = buyInFor(lg.season);
@@ -759,9 +787,8 @@ function viewWinnings() {
       <div><span>Total pot</span><b>${money(pot)}</b></div>
     </div>
     <div class="card table-wrap"><table><thead><tr><th>Prize</th><th class="r">Payout</th><th>${lg.season} winner</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <h3 class="sub-title">Last place</h3>
-    <div class="card pad">${w.lastPlacePunishment ? esc(w.lastPlacePunishment) : '<span class="muted">Punishment to be announced.</span>'}
-      ${sm.lastPlace ? `<div style="margin-top:6px">On the hook: <b>${esc(mgr(sm.lastPlace))}</b></div>` : ''}</div>
+    <h3 class="sub-title">Punishments</h3>
+    ${punishmentsHTML(lg, sm)}
     ${loading ? `<div class="loading">Counting the register…</div>` : moneyHTML + pastHTML}`;
 }
 
