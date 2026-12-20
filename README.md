@@ -15,6 +15,7 @@ League hub for the Zee Roo Cup Club ESPN fantasy football league. It's a plain s
 ## Tabs
 
 - **Live**: one-line headlines made from the stats, plus which NFL games still have league starters in them.
+- **Donut Watch**: starters at 0 or below this week (🍩 final, 👀 still playing), plus the season Donut Hall of Shame.
 - **Clerk's Pick**: a featured prediction and a pick for every matchup.
 - **This week** (named for the week): every matchup with tap-to-open lineups, and any past week.
 - **Bracket**: the playoff bracket, placement games and the losers bracket.

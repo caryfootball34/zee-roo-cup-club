@@ -164,6 +164,21 @@ tr:last-child td { border-bottom: 0; }
 .kv span { display: block; font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 800; letter-spacing: .4px; }
 .kv b { font-size: 14px; }
 
+/* Donut Watch */
+.donut-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; margin-bottom: 8px; }
+.donut-summary b { display: block; font-size: 24px; line-height: 1.2; }
+.donut-summary span { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 800; }
+.donut-card.has-donut { border-left: 5px solid var(--loss); }
+.donut-card.has-watch { border-left: 5px solid var(--brand-2); }
+.donut-card.safe { border-left: 5px solid var(--win); }
+.donut-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 6px; }
+.donut-row { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.donut-ico { font-size: 18px; }
+.donut-safe { color: var(--win); font-weight: 700; font-size: 13.5px; padding-top: 4px; }
+table.wrap-cells td { white-space: normal; }
+table.wrap-cells td:first-child, table.wrap-cells td:last-child { white-space: nowrap; }
+.watch-tag { background: var(--brand-2); color: #fff; border-color: transparent; }
+
 footer { text-align: center; font-size: 12px; color: var(--muted); padding: 20px 0 30px; }
 
 @media (max-width: 600px) {

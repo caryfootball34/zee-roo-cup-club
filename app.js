@@ -384,7 +384,7 @@ function makeHeadlines(box) {
 /* ---------------- render: shell ---------------- */
 function tabs() {
   return [
-    ['live', T.liveTab], ['pick', T.pickTab], ['week', weekLabel(S.lg.currentMp)], ['bracket', T.bracketTab],
+    ['live', T.liveTab], ['donut', T.donutTab || 'Donut Watch'], ['pick', T.pickTab], ['week', weekLabel(S.lg.currentMp)], ['bracket', T.bracketTab],
     ['winnings', T.winningsTab], ['managers', T.managersTab], ['history', T.historyTab], ['rules', T.rulesTab]
   ];
 }
@@ -415,7 +415,7 @@ function render() {
   if (!S.lg) return;
   renderShell();
   renderTicker();
-  const views = {live: viewLive, pick: viewPick, week: viewWeek, bracket: viewBracket, winnings: viewWinnings, managers: viewManagers, history: viewHistory, rules: viewRules};
+  const views = {live: viewLive, donut: viewDonut, pick: viewPick, week: viewWeek, bracket: viewBracket, winnings: viewWinnings, managers: viewManagers, history: viewHistory, rules: viewRules};
   try {
     $('#view').innerHTML = (views[S.tab] || viewLive)();
   } catch (e) {
@@ -835,11 +835,139 @@ function viewRules() {
       : `<div class="empty">League rules coming soon.</div>`}`;
 }
 
+/* ---------------- Donut Watch ----------------
+   League rule: a starter who finishes at 0 or below means a beer.
+   - "donut": game is final (or NFL bye, or an empty lineup slot) and points <= 0
+   - "watch": game in progress and points <= 0 */
+function donutsForSide(side) {
+  const out = [];
+  side.starters.forEach(p => {
+    const st = p.live.state;
+    // ESPN only knows a player's current NFL team, so a traded player can look like he was on bye.
+    // Anyone with points played, whatever the schedule says.
+    if (p.pts > 0) return;
+    if (st === 'bye') out.push({...p, level: 'donut', why: 'NFL bye'});
+    else if (st === 'post' && p.pts <= 0) out.push({...p, level: 'donut', why: p.pts < 0 ? 'Negative' : 'Final'});
+    else if (st === 'in' && p.pts <= 0) out.push({...p, level: 'watch', why: p.live.text});
+  });
+  // empty starting slots are an automatic donut
+  const counts = (S.lg.settings.rosterSettings && S.lg.settings.rosterSettings.lineupSlotCounts) || {};
+  Object.entries(counts).forEach(([slot, n]) => {
+    slot = +slot;
+    if (slot === 20 || slot === 21 || !n) return;
+    const have = side.starters.filter(p => p.slot === slot).length;
+    for (let i = have; i < n; i++) out.push({name: 'Empty slot', pos: '', proAbbr: '', slot, pts: 0, level: 'donut', why: 'Nobody started'});
+  });
+  return out;
+}
+function donutsForBox(box) {
+  return box.matchups.flatMap(m => [m.home, m.away]).filter(Boolean)
+    .map(side => ({teamId: side.teamId, list: donutsForSide(side)}));
+}
+
+// Confirmed donuts for every finished week this season. Older weeks are cached in the browser.
+async function loadDonutHistory() {
+  if (S.donutHist && S.donutHist.state !== 'idle') return;
+  S.donutHist = {state: 'loading', weeks: {}};
+  const cur = S.lg.currentMp;
+  const weeks = [];
+  for (let mp = 1; mp < cur; mp++) weeks.push(mp);
+  const key = mp => `zrc-donuts-v2-${S.season}-${mp}`;
+  const todo = [];
+  weeks.forEach(mp => {
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem(key(mp))); } catch (e) { /* ignore */ }
+    if (cached) S.donutHist.weeks[mp] = cached; else todo.push(mp);
+  });
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async mp => {
+      try {
+        const box = await loadBox(mp);
+        const rows = donutsForBox(box).flatMap(t => t.list.filter(d => d.level === 'donut')
+          .map(d => ({teamId: t.teamId, name: d.name, pos: d.pos, slot: d.slot, pts: d.pts, why: d.why})));
+        S.donutHist.weeks[mp] = rows;
+        // weeks two or more back are settled (stat corrections are done), so keep them
+        if (mp <= cur - 2) { try { localStorage.setItem(key(mp), JSON.stringify(rows)); } catch (e) { /* storage full */ } }
+      } catch (e) { /* skip a week that fails to load */ }
+    }));
+  }
+  S.donutHist.state = 'done';
+  if (S.tab === 'donut') render();
+}
+
+function donutChip(d) {
+  const icon = d.level === 'donut' ? '🍩' : '👀';
+  const who = d.name === 'Empty slot' ? `Empty ${SLOT[d.slot] || ''} slot` : `${shortName(d)} (${d.pos || SLOT[d.slot] || ''}${d.proAbbr ? ', ' + d.proAbbr : ''})`;
+  return `<div class="donut-row ${d.level}"><span class="donut-ico">${icon}</span>
+    <span style="min-width:0"><b>${esc(who)}</b><div class="small muted">${esc(d.level === 'donut' ? (d.why === 'Final' ? 'Game final' : d.why) : d.why)}</div></span>
+    <span class="num">${f1(d.pts)}</span></div>`;
+}
+
+function viewDonut() {
+  const lg = S.lg, box = S.boxes[lg.currentMp];
+  if (!box) return `<div class="loading">Loading…</div>`;
+  const teams = donutsForBox(box).map(t => ({...t,
+    donuts: t.list.filter(d => d.level === 'donut').length,
+    watch: t.list.filter(d => d.level === 'watch').length}));
+  teams.sort((a, b) => (b.donuts - a.donuts) || (b.watch - a.watch) || mgr(a.teamId).localeCompare(mgr(b.teamId)));
+  const totD = sum(teams.map(t => t.donuts)), totW = sum(teams.map(t => t.watch));
+
+  const safe = teams.filter(t => !t.list.length);
+  const safeCard = safe.length ? `<div class="card pad donut-card safe">
+      <div class="donut-safe" style="padding:0 0 4px">✅ ${esc(T.donutSafe || 'Safe from donut watch')}</div>
+      ${safe.map(t => `<div class="donut-row safe-row"><span class="donut-ico">✅</span>
+        <span style="min-width:0"><b>${esc(mgr(t.teamId))}</b> <span class="small muted">${esc(ownerNames(t.teamId))}</span></span><span></span></div>`).join('')}
+    </div>` : '';
+  const cards = teams.filter(t => t.list.length).map(t => {
+    const status = t.donuts ? `<span class="tag hot">${t.donuts} donut${t.donuts > 1 ? 's' : ''} · ${'🍺'.repeat(t.donuts)}</span>`
+      : t.watch ? `<span class="tag watch-tag">On watch</span>` : '';
+    return `<div class="card pad donut-card ${t.donuts ? 'has-donut' : t.watch ? 'has-watch' : 'safe'}">
+      <div class="donut-head"><div style="min-width:0"><div class="tname">${esc(mgr(t.teamId))}</div><div class="tsub">${esc(ownerNames(t.teamId))}</div></div>${status}</div>
+      ${t.list.length ? t.list.map(donutChip).join('') : `<div class="donut-safe">✅ ${esc(T.donutSafe || 'Safe from donut watch')}</div>`}
+    </div>`;
+  }).join('');
+
+  // Hall of Shame: finished weeks plus this week's confirmed donuts
+  const hist = S.donutHist || {state: 'idle', weeks: {}};
+  const all = [];
+  Object.entries(hist.weeks).forEach(([mp, rows]) => rows.forEach(r => all.push({...r, mp: +mp})));
+  teams.forEach(t => t.list.filter(d => d.level === 'donut').forEach(d => all.push({teamId: t.teamId, name: d.name, pos: d.pos, slot: d.slot, pts: d.pts, why: d.why, mp: lg.currentMp})));
+  const beers = {};
+  Object.keys(lg.teams).forEach(id => { beers[id] = 0; });
+  all.forEach(r => { beers[r.teamId] = (beers[r.teamId] || 0) + 1; });
+  const board = Object.entries(beers).sort((a, b) => (b[1] - a[1]) || mgr(+a[0]).localeCompare(mgr(+b[0])));
+  const log = all.slice().sort((a, b) => (b.mp - a.mp) || mgr(a.teamId).localeCompare(mgr(b.teamId)));
+  const hallLoading = hist.state !== 'done';
+
+  return `<h2 class="section-title">${esc(T.donutTab || 'Donut Watch')}</h2>
+    ${stamp()}
+    <div class="donut-summary card pad">
+      <div><b class="num">${totD}</b><span>Donut${totD === 1 ? '' : 's'} this week</span></div>
+      <div><b class="num">${totW}</b><span>On watch now</span></div>
+      <div><b>${totD ? '🍺'.repeat(Math.min(totD, 12)) : '—'}</b><span>Beers owed</span></div>
+    </div>
+    <p class="small muted">🍩 = finished at 0 or below (or on an NFL bye, or an empty slot). 👀 = game in progress and still at 0 or below. Only starters count.</p>
+    <div class="grid grid-2">${cards}${safeCard}</div>
+
+    <h3 class="sub-title">${esc(T.hallOfShame || 'Donut Hall of Shame')} · ${lg.season}</h3>
+    ${hallLoading ? `<div class="loading">Counting empty cups from past weeks…</div>` : ''}
+    <div class="grid grid-2">
+      <div class="card table-wrap"><table><thead><tr><th>Team</th><th class="r">Beers</th></tr></thead><tbody>
+        ${board.map(([id, n]) => `<tr><td><b>${esc(mgr(+id))}</b></td><td class="r">${n ? '🍺 × ' + n : '0'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="card table-wrap">${log.length ? `<table class="wrap-cells"><thead><tr><th>Week</th><th>Team</th><th>Player</th><th class="r">Pts</th></tr></thead><tbody>
+        ${log.map(r => `<tr><td>${esc(weekLabel(r.mp).replace('Playoff Round ', 'Rd ').replace('Week ', 'Wk '))}</td><td>${esc(mgr(r.teamId))}</td>
+          <td>${esc(r.name === 'Empty slot' ? 'Empty ' + (SLOT[r.slot] || '') + ' slot' : r.name)}${r.why === 'NFL bye' ? ' <span class="muted small">(bye)</span>' : ''}</td><td class="r num">${f1(r.pts)}</td></tr>`).join('')}
+      </tbody></table>` : `<div class="empty" style="border:0">No donuts yet this season.</div>`}</div>
+    </div>`;
+}
+
 /* ---------------- events ---------------- */
 function setTab(tab, push = true) {
   S.tab = tab;
   if (push) history.replaceState(null, '', '#' + tab);
   if (['history', 'managers', 'winnings'].includes(tab)) loadHistory();
+  if (tab === 'donut') loadDonutHistory();
   render();
   window.scrollTo({top: Math.min(window.scrollY, $('.tabs-bar').offsetTop), behavior: 'instant'});
 }
@@ -890,6 +1018,7 @@ async function start() {
     render();
     if (['history', 'managers', 'winnings'].includes(S.tab)) loadHistory();
     else setTimeout(loadHistory, 1500);
+    if (S.tab === 'donut') loadDonutHistory();
     setInterval(refresh, REFRESH_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   } catch (e) {
