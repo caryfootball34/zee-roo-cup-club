@@ -47,15 +47,19 @@ window.ZRC_CONFIG = {
     "{36F838B6-4315-4A1F-B838-B643155A1FDD}": { nickname: "", bio: "" }
   },
 
-  /* ---------- Winnings ----------
-     pot: null = entry fee x teams (from ESPN). amount: dollars, or null for blank. */
+  /* ---------- Winnings (cash; ESPN's entry fee is ignored) ----------
+     buyIns: the cash buy-in starting that season. It carries forward until the
+     next entry, so only add a line when the buy-in changes, e.g.  2028: 150
+     Pot = buy-in x number of teams. Payouts are a share of the pot. */
   winnings: {
-    pot: null,
+    buyIns: {
+      2016: 100,
+      2026: 120
+    },
     payouts: [
-      { label: "Champion", key: "champion", amount: null },
-      { label: "Runner-up", key: "runnerUp", amount: null },
-      { label: "Regular season #1", key: "regSeason", amount: null },
-      { label: "Most points", key: "mostPoints", amount: null }
+      { label: "Champion",  key: "champion",   percent: 70 },
+      { label: "Runner-up", key: "runnerUp",   percent: 20 },
+      { label: "3rd place", key: "thirdPlace", percent: 10 }
     ],
     lastPlacePunishment: ""
   },
@@ -66,15 +70,16 @@ window.ZRC_CONFIG = {
 
   /* ---------- History ESPN won't share ----------
      ESPN only returns public seasons (2024 onward for this league).
-     Fill older seasons in by hand; blank ones still show. */
+     Fill older seasons in by hand; blank ones still show.
+     Type the team name, owner name or nickname, so winnings add up per person. */
   manualHistory: [
-    { season: 2023, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2022, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2021, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2020, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2019, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2018, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2017, champion: "", runnerUp: "", lastPlace: "", note: "" },
-    { season: 2016, champion: "", runnerUp: "", lastPlace: "", note: "" }
+    { season: 2023, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2022, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2021, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2020, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2019, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2018, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2017, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" },
+    { season: 2016, champion: "", runnerUp: "", thirdPlace: "", lastPlace: "", note: "" }
   ]
 };

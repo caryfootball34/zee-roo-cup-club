@@ -186,8 +186,37 @@ function seasonSummary(lg) {
     regSeason: regDone ? seed1 : null,
     mostPoints: regDone ? mostPts : null,
     mostPointsVal: pf[mostPts],
-    lastPlace: f && isDone(f) && last ? last : null
+    lastPlace: f && isDone(f) && last ? last : null,
+    thirdPlace: thirdPlaceOf(lg)
   };
+}
+
+// 3rd place = winner of the final-week game between the two semifinal losers
+function thirdPlaceOf(lg) {
+  const lastMp = lg.reg + lg.rounds;
+  const semiLosers = lg.schedule
+    .filter(g => g.matchupPeriodId === lastMp - 1 && g.playoffTierType === 'WINNERS_BRACKET' && isPair(g) && isDone(g))
+    .map(loserId);
+  const g = lg.schedule.find(g => g.matchupPeriodId === lastMp && isPair(g) &&
+    semiLosers.includes(g.home.teamId) && semiLosers.includes(g.away.teamId));
+  if (g && isDone(g)) return winnerId(g);
+  if (seasonOver(lg)) {
+    const r3 = Object.values(lg.teams).find(t => t.finalRank === 3);
+    if (r3) return r3.id;
+  }
+  return null;
+}
+
+/* ---------------- money (cash, from config.js) ---------------- */
+function buyInFor(season) {
+  const b = (CFG.winnings && CFG.winnings.buyIns) || {};
+  const yrs = Object.keys(b).map(Number).sort((x, y) => x - y);
+  const hit = yrs.filter(y => y <= season).pop();
+  return hit !== undefined ? b[hit] : (yrs.length ? b[yrs[0]] : 0);
+}
+function payoutsFor(season, size) {
+  const pot = buyInFor(season) * size;
+  return ((CFG.winnings && CFG.winnings.payouts) || []).map(p => ({...p, amount: Math.round(pot * (p.percent || 0) / 100)}));
 }
 
 /* ---------------- weekly box scores ---------------- */
@@ -646,22 +675,86 @@ function viewBracket() {
 }
 
 /* ---------------- Winnings ---------------- */
+// Match a hand-typed name (team, owner or nickname) to an owner id, if we can
+function matchOwner(text) {
+  const q = String(text || '').trim().toLowerCase();
+  if (!q) return null;
+  for (const lg of allSeasons()) {
+    for (const t of Object.values(lg.teams)) {
+      const ids = t.owners.length ? t.owners : [t.owner];
+      const names = [t.name, ...ids.map(id => personName(id, lg))];
+      ids.forEach(id => { const m = lg.members[id]; if (m) names.push(`${m.firstName || ''} ${m.lastName || ''}`, m.displayName); });
+      if (names.some(n => String(n || '').trim().toLowerCase() === q)) return t.owner;
+    }
+  }
+  return null;
+}
+
+// Every finished season's payouts: ESPN seasons plus hand-entered ones
+function payoutSeasons() {
+  const out = [];
+  allSeasons().forEach(lg => {
+    const sm = seasonSummary(lg);
+    out.push({season: lg.season, size: lg.size, rows: payoutsFor(lg.season, lg.size).map(p => {
+      const id = sm[p.key];
+      return {...p, owner: id ? lg.teams[id].owner : null, name: id ? mgr(id, lg) : ''};
+    })});
+  });
+  const apiYears = new Set(out.map(s => s.season));
+  (CFG.manualHistory || []).filter(h => !apiYears.has(h.season)).forEach(h => {
+    const size = S.lg.size;
+    out.push({season: h.season, size, manual: true, rows: payoutsFor(h.season, size).map(p => {
+      const text = (h[p.key] || '').trim();
+      return {...p, owner: matchOwner(text), name: text};
+    })});
+  });
+  return out.sort((a, b) => b.season - a.season);
+}
+
 function viewWinnings() {
   const lg = S.lg, w = CFG.winnings || {};
-  const fee = (lg.settings.financeSettings && lg.settings.financeSettings.entryFee) || 0;
-  const pot = w.pot ?? (fee * lg.size);
+  const buyIn = buyInFor(lg.season);
+  const pot = buyIn * lg.size;
   const sm = seasonSummary(lg);
-  const rows = (w.payouts || []).map(p => {
+  const rows = payoutsFor(lg.season, lg.size).map(p => {
     const who = sm[p.key];
-    return `<tr><td><b>${esc(p.label)}</b></td><td class="r num">${money(p.amount)}</td><td>${who ? esc(mgr(who)) : '<span class="muted">TBD</span>'}</td></tr>`;
+    return `<tr><td><b>${esc(p.label)}</b> <span class="muted small">${p.percent}%</span></td><td class="r num">${money(p.amount)}</td><td>${who ? esc(mgr(who)) : '<span class="muted">TBD</span>'}</td></tr>`;
   }).join('');
-  const past = Object.values(S.history).sort((a, b) => b.season - a.season).map(h => {
-    const s = seasonSummary(h);
-    return s.champion ? `<tr><td>${h.season}</td><td><b>${esc(mgr(s.champion, h))}</b></td><td>${s.runnerUp ? esc(mgr(s.runnerUp, h)) : ''}</td></tr>` : '';
-  }).join('');
+
+  const loading = S.historyState !== 'done';
+  let moneyHTML = '', pastHTML = '';
+  if (!loading) {
+    const seasons = payoutSeasons();
+    // all-time money, per owner (or per typed name when it can't be matched)
+    const tally = {};
+    Object.values(lg.teams).forEach(t => { tally[t.owner] = {key: t.owner, owner: t.owner, won: 0, places: {}}; });
+    seasons.forEach(s => s.rows.forEach(r => {
+      if (!r.owner && !r.name) return;
+      const k = r.owner || 'name:' + r.name.toLowerCase();
+      const row = tally[k] = tally[k] || {key: k, owner: r.owner, label: r.name, won: 0, places: {}};
+      row.won += r.amount;
+      row.places[r.key] = (row.places[r.key] || 0) + 1;
+    }));
+    const keys = ((w.payouts) || []).map(p => p.key);
+    const board = Object.values(tally).sort((a, b) => (b.won - a.won) || String(a.label || ownerTeamName(a.owner)).localeCompare(String(b.label || ownerTeamName(b.owner))));
+    const medals = ['🥇', '🥈', '🥉'];
+    moneyHTML = `<h3 class="sub-title">All-time winnings</h3>
+      <div class="card table-wrap"><table><thead><tr><th>Team</th>${keys.map((k, i) => `<th class="r">${medals[i] || esc(k)}</th>`).join('')}<th class="r">Won</th></tr></thead><tbody>
+        ${board.map(r => `<tr><td><b>${esc(r.owner ? ownerTeamName(r.owner) : r.label)}</b></td>${keys.map(k => `<td class="r">${r.places[k] || 0}</td>`).join('')}<td class="r num"><b>${money(r.won)}</b></td></tr>`).join('')}
+      </tbody></table></div>`;
+    const done = seasons.filter(s => s.rows.some(r => r.name));
+    const counted = done.map(s => s.season).sort();
+    moneyHTML += `<p class="small muted">Counts ${counted.length ? counted.join(', ') : 'no finished seasons yet'}. Each season pays out of its own buy-in. Older seasons count once they're filled in.</p>`;
+    pastHTML = done.length ? `<h3 class="sub-title">Payouts by season</h3>
+      <div class="card table-wrap"><table class="wrap-cells"><thead><tr><th>Season</th>${((w.payouts) || []).map(p => `<th>${esc(p.label)}</th>`).join('')}</tr></thead><tbody>
+        ${done.map(s => `<tr><td><b>${s.season}</b><div class="small muted">${money(buyInFor(s.season))} buy-in</div></td>
+          ${s.rows.map(r => `<td>${r.name ? `${esc(r.name)}<div class="small muted num">${money(r.amount)}</div>` : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>` : '';
+  }
+
   return `<h2 class="section-title">${esc(T.winningsTitle)}</h2>
     <div class="kv" style="margin-bottom:14px">
-      <div><span>Entry fee</span><b>${money(fee)}</b></div>
+      <div><span>${lg.season} buy-in (cash)</span><b>${money(buyIn)}</b></div>
       <div><span>Teams</span><b>${lg.size}</b></div>
       <div><span>Total pot</span><b>${money(pot)}</b></div>
     </div>
@@ -669,7 +762,7 @@ function viewWinnings() {
     <h3 class="sub-title">Last place</h3>
     <div class="card pad">${w.lastPlacePunishment ? esc(w.lastPlacePunishment) : '<span class="muted">Punishment to be announced.</span>'}
       ${sm.lastPlace ? `<div style="margin-top:6px">On the hook: <b>${esc(mgr(sm.lastPlace))}</b></div>` : ''}</div>
-    ${past ? `<h3 class="sub-title">Past champions</h3><div class="card table-wrap"><table><thead><tr><th>Season</th><th>Champion</th><th>Runner-up</th></tr></thead><tbody>${past}</tbody></table></div>` : ''}`;
+    ${loading ? `<div class="loading">Counting the register…</div>` : moneyHTML + pastHTML}`;
 }
 
 /* ---------------- Managers ---------------- */
@@ -780,6 +873,7 @@ function viewHistory() {
     return `<div class="card season"><h3>${lg.season}${s.done ? '' : ' <span class="tag">In progress</span>'}</h3><dl>
       <dt>Champion</dt><dd>${n(s.champion)}</dd>
       <dt>Runner-up</dt><dd>${n(s.runnerUp)}</dd>
+      <dt>3rd place</dt><dd>${n(s.thirdPlace)}</dd>
       <dt>Reg. season #1</dt><dd>${n(s.regSeason)}</dd>
       <dt>Most points</dt><dd>${n(s.mostPoints)}</dd>
       <dt>Last place</dt><dd>${n(s.lastPlace)}</dd></dl></div>`;
@@ -788,7 +882,7 @@ function viewHistory() {
   const manual = (CFG.manualHistory || []).filter(h => !apiYears.has(h.season)).sort((a, b) => b.season - a.season).map(h => {
     const v = x => x ? esc(x) : '<span class="muted">—</span>';
     return `<div class="card season"><h3>${h.season}</h3><dl>
-      <dt>Champion</dt><dd>${v(h.champion)}</dd><dt>Runner-up</dt><dd>${v(h.runnerUp)}</dd><dt>Last place</dt><dd>${v(h.lastPlace)}</dd></dl>
+      <dt>Champion</dt><dd>${v(h.champion)}</dd><dt>Runner-up</dt><dd>${v(h.runnerUp)}</dd><dt>3rd place</dt><dd>${v(h.thirdPlace)}</dd><dt>Last place</dt><dd>${v(h.lastPlace)}</dd></dl>
       ${h.note ? `<p class="small" style="margin:8px 0 0">${esc(h.note)}</p>` : ''}</div>`;
   });
   return `<h2 class="section-title">${esc(T.historyTab)}</h2>
