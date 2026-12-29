@@ -100,7 +100,7 @@ function ownerNames(teamId, lg = S.lg) {
   const t = lg.teams[teamId];
   if (!t) return '';
   const ids = t.owners.length ? t.owners : [t.owner];
-  return ids.map(id => personName(id, lg)).join(' & ');
+  return [...new Set(ids.map(id => personName(id, lg)))].join(' & '); // one person can have two ESPN logins
 }
 // For all-time tables keyed by owner: their most recent team name
 function ownerTeamName(owner) {
@@ -336,7 +336,7 @@ async function loadHistory() {
     } catch (e) { /* private or missing season */ }
   }));
   S.historyState = 'done';
-  if (['history', 'managers', 'winnings'].includes(S.tab)) render();
+  if (['history', 'managers', 'winnings', 'parlay'].includes(S.tab)) render();
 }
 
 /* ---------------- win probability ---------------- */
@@ -413,7 +413,7 @@ function makeHeadlines(box) {
 /* ---------------- render: shell ---------------- */
 function tabs() {
   return [
-    ['live', T.liveTab], ['donut', T.donutTab || 'Donut Watch'], ['pick', T.pickTab], ['week', weekLabel(S.lg.currentMp)], ['bracket', T.bracketTab],
+    ['live', T.liveTab], ['donut', T.donutTab || 'Donut Watch'], ['parlay', T.parlayTab || 'Parlay'], ['pick', T.pickTab], ['week', weekLabel(S.lg.currentMp)], ['bracket', T.bracketTab],
     ['winnings', T.winningsTab], ['managers', T.managersTab], ['history', T.historyTab], ['rules', T.rulesTab]
   ];
 }
@@ -444,7 +444,9 @@ function render() {
   if (!S.lg) return;
   renderShell();
   renderTicker();
-  const views = {live: viewLive, donut: viewDonut, pick: viewPick, week: viewWeek, bracket: viewBracket, winnings: viewWinnings, managers: viewManagers, history: viewHistory, rules: viewRules};
+  // don't redraw over someone typing in the parlay form
+  if (S.tab === 'parlay' && PL.editing && document.getElementById('parlay-form')) return;
+  const views = {live: viewLive, donut: viewDonut, parlay: viewParlay, pick: viewPick, week: viewWeek, bracket: viewBracket, winnings: viewWinnings, managers: viewManagers, history: viewHistory, rules: viewRules};
   try {
     $('#view').innerHTML = (views[S.tab] || viewLive)();
   } catch (e) {
@@ -1083,12 +1085,300 @@ function viewDonut() {
     </div>`;
 }
 
+/* ---------------- Parlay ----------------
+   League rule: each week's lowest scorer places a parlay the following week, one leg per team.
+   Who places it and what it cost come from ESPN. Legs, odds and results come from the league's
+   Google Sheet (see parlay-sheet/), which is the permanent record. */
+const PL = {state: 'idle', rows: {}, editing: false, key: null, draft: null, base: null, saving: false, msg: '', error: ''};
+const RESULT_TXT = {hit: 'Hit', miss: 'Miss', void: 'Void'};
+const pcfg = () => CFG.parlay || {};
+const stake = () => pcfg().stake || 10;
+const oddsTxt = o => o === null || o === undefined ? '—' : (o > 0 ? '+' : '') + Number(o).toLocaleString();
+const cash = n => n === null || n === undefined ? '—' : '$' + Number(n).toLocaleString([], {minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2});
+const payoutFromOdds = o => !o ? null : Math.round(stake() * (o > 0 ? 1 + o / 100 : 1 + 100 / -o) * 100) / 100;
+const store = {
+  get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
+};
+
+// One entry per finished fantasy week: the lowest scorer, who places the next week's parlay
+function parlayWeeks() {
+  const out = [];
+  allSeasons().forEach(lg => {
+    for (let mp = 1; mp <= lg.reg + lg.rounds; mp++) {
+      const games = lg.schedule.filter(g => g.matchupPeriodId === mp);
+      const pairs = games.filter(isPair);
+      if (!pairs.length || !pairs.every(isDone)) continue;
+      const low = games.flatMap(g => [g.home, g.away]).filter(Boolean).reduce((a, b) => b.totalPoints < a.totalPoints ? b : a);
+      out.push({key: `${lg.season}-${mp + 1}`, lg, season: lg.season, week: mp + 1, lowWeek: mp,
+        teamId: low.teamId, owner: lg.teams[low.teamId].owner, score: low.totalPoints});
+    }
+  });
+  return out.sort((a, b) => (b.season - a.season) || (b.week - a.week));
+}
+
+function parlayStatus(p, size) {
+  const legs = p ? Object.entries(p.legs || {}).map(([owner, l]) => ({owner, ...l})) : [];
+  const settled = legs.filter(l => l.result);
+  const misses = legs.filter(l => l.result === 'miss');
+  const hits = legs.filter(l => l.result === 'hit');
+  const done = settled.length >= size;
+  let state = 'none', text = 'No legs entered';
+  if (done && !misses.length && hits.length) { state = 'hit'; text = 'Hit!'; }
+  else if (misses.length) { state = 'lost'; text = done ? `Lost by ${misses.length} leg${misses.length > 1 ? 's' : ''}` : 'Lost'; }
+  else if (done) { state = 'void'; text = 'Voided'; }
+  else if (legs.some(l => l.bet || l.result)) { state = 'open'; text = `${settled.length} of ${size} legs settled`; }
+  return {state, text, done, misses};
+}
+
+async function parlayFetch(body) {
+  // text/plain keeps this a simple request, which is what Apps Script accepts from other sites
+  const r = await fetch(pcfg().apiUrl, body
+    ? {method: 'POST', credentials: 'omit', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(body)}
+    : {credentials: 'omit', cache: 'no-store'});
+  if (!r.ok) throw new Error('The parlay sheet did not answer.');
+  return r.json();
+}
+function setParlays(list) {
+  PL.rows = {};
+  (list || []).forEach(p => { PL.rows[p.id] = p; });
+}
+async function loadParlays() {
+  if (!pcfg().apiUrl) { PL.state = 'off'; return; }
+  if (PL.saving) return;
+  try {
+    const d = await parlayFetch();
+    if (!d.ok) throw new Error(d.error);
+    if (!PL.saving) setParlays(d.parlays);
+    PL.state = 'done';
+  } catch (e) {
+    if (PL.state !== 'done') PL.state = 'error'; // keep the last good copy on screen
+  }
+  if (S.tab === 'parlay') render();
+}
+
+function teamWho(owner) {
+  return `<b>${esc(ownerTeamName(owner))}</b> <span class="small muted">${esc(personName(owner))}</span>`;
+}
+function legRows(p, lg) {
+  return Object.values(lg.teams).sort((a, b) => a.name.localeCompare(b.name)).map(t => {
+    const l = (p && p.legs && p.legs[t.owner]) || {};
+    return `<div class="leg"><span style="min-width:0"><b>${esc(t.name)}</b> <span class="small muted">${esc(ownerNames(t.id, lg))}</span>
+      <div class="${l.bet ? '' : 'muted'}">${l.bet ? esc(l.bet) : 'No leg yet'}</div></span>
+      <span class="tag leg-${esc(l.result || 'open')}">${RESULT_TXT[l.result] || (l.bet ? 'Pending' : '—')}</span></div>`;
+  }).join('');
+}
+function oddsRow(p, size) {
+  const pay = p ? p.payout ?? payoutFromOdds(p.odds) : null;
+  return `<div class="kv parlay-kv">
+    <div><span>Bet</span><b>${cash(stake())}</b></div>
+    <div><span>Total odds</span><b>${oddsTxt(p && p.odds)}</b></div>
+    <div><span>Pays if it hits</span><b>${cash(pay)}</b></div>
+    <div><span>Each member's share</span><b>${pay === null ? '—' : cash(Math.floor(pay / size * 100) / 100)}</b></div></div>`;
+}
+
+function openParlayForm(key) {
+  const p = PL.rows[key] || {};
+  const d = {legs: {}, odds: p.odds ? oddsTxt(p.odds) : '', payout: p.payout ?? ''};
+  const w = parlayWeeks().find(x => x.key === key);
+  Object.values(w.lg.teams).forEach(t => {
+    const l = (p.legs && p.legs[t.owner]) || {};
+    d.legs[t.owner] = {bet: l.bet || '', result: l.result || ''};
+  });
+  Object.assign(PL, {editing: true, key, draft: d, base: JSON.parse(JSON.stringify(d)), msg: '', error: ''});
+  drawParlay();
+}
+// Redraw even while the form is open (the minute refresh leaves an open form alone)
+function drawParlay() {
+  const f = document.getElementById('parlay-form');
+  if (f) f.remove();
+  render();
+}
+
+function parlayForm(weeks) {
+  const w = weeks.find(x => x.key === PL.key), d = PL.draft;
+  const teams = Object.values(w.lg.teams).sort((a, b) => a.name.localeCompare(b.name));
+  const me = store.get('zrc-me');
+  return `<form id="parlay-form" class="card pad" autocomplete="off">
+    <div class="form-grid">
+      <label>Parlay week<select id="pl-week">${weeks.map(x => `<option value="${x.key}" ${x.key === PL.key ? 'selected' : ''}>${x.season} Week ${x.week}</option>`).join('')}</select></label>
+      <label>Entered by<select id="pl-me"><option value="">Pick your team</option>${Object.values(S.lg.teams).sort((a, b) => a.name.localeCompare(b.name)).map(t =>
+        `<option value="${esc(t.owner)}" ${t.owner === me ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+      <label>League passcode<input id="pl-pass" type="password" value="${esc(store.get('zrc-pass'))}" autocomplete="off"></label>
+    </div>
+    <p class="small muted">Placed by ${esc(mgr(w.teamId, w.lg))}. Fill in only what you know; other people's legs stay as they are.</p>
+    ${teams.map(t => `<div class="leg-edit"><div><b>${esc(t.name)}</b> <span class="small muted">${esc(ownerNames(t.id, w.lg))}</span></div>
+      <input data-leg="${esc(t.owner)}" data-f="bet" maxlength="140" placeholder="Bet" aria-label="Bet for ${esc(t.name)}" value="${esc(d.legs[t.owner].bet)}">
+      <select data-leg="${esc(t.owner)}" data-f="result" aria-label="Result for ${esc(t.name)}">${[['', 'Pending'], ['hit', 'Hit'], ['miss', 'Miss'], ['void', 'Push / void']].map(([v, l]) =>
+        `<option value="${v}" ${d.legs[t.owner].result === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`).join('')}
+    <div class="form-grid">
+      <label>Total odds<input id="pl-odds" placeholder="+25000" value="${esc(d.odds)}"></label>
+      <label>Payout if it hits ($)<input id="pl-payout" inputmode="decimal" placeholder="Fills in from the odds" value="${esc(d.payout)}"></label>
+    </div>
+    <div class="error" id="pl-error" ${PL.error ? '' : 'hidden'}>${esc(PL.error)}</div>
+    <div class="form-actions"><button type="submit" class="btn" ${PL.saving ? 'disabled' : ''}>${PL.saving ? 'Saving…' : 'Save parlay'}</button>
+      <button type="button" class="more" data-pl="cancel">Cancel</button></div>
+  </form>`;
+}
+
+function parlayProblem(msg) {
+  PL.error = msg;
+  const el = document.getElementById('pl-error');
+  if (el) { el.textContent = msg; el.hidden = false; }
+}
+async function saveParlay() {
+  if (PL.saving) return;
+  const w = parlayWeeks().find(x => x.key === PL.key), d = PL.draft, b = PL.base;
+  const me = $('#pl-me').value, pass = $('#pl-pass').value.trim();
+  if (!me) return parlayProblem('Pick your team under "Entered by".');
+  if (!pass) return parlayProblem('Enter the league passcode.');
+  const changes = {legs: {}};
+  Object.values(w.lg.teams).forEach(t => {
+    const now = d.legs[t.owner], was = b.legs[t.owner], c = {};
+    if (now.bet.trim() !== was.bet) c.bet = now.bet.trim();
+    if (now.result !== was.result) c.result = now.result;
+    if (Object.keys(c).length) changes.legs[t.owner] = {...c, team: t.name};
+  });
+  if (d.odds !== b.odds) {
+    const t = d.odds.replace(/[,\s]/g, '');
+    if (t && (!/^[+-]?\d+$/.test(t) || Math.abs(+t) < 100)) return parlayProblem('Odds should look like +25000 or -110.');
+    changes.odds = t ? +t : null;
+  }
+  if (String(d.payout) !== String(b.payout)) {
+    const t = String(d.payout).replace(/[$,\s]/g, '');
+    if (t && !/^\d*\.?\d+$/.test(t)) return parlayProblem('Payout should be a dollar amount, like 2510.');
+    changes.payout = t ? +t : null;
+  }
+  if (!Object.keys(changes.legs).length && !('odds' in changes) && !('payout' in changes)) return parlayProblem('Nothing has changed yet.');
+  store.set('zrc-me', me);
+  PL.saving = true; PL.error = '';
+  drawParlay();
+  try {
+    const r = await parlayFetch({passcode: pass, by: ownerTeamName(me), season: w.season, week: w.week,
+      placedBy: w.owner, placedByName: mgr(w.teamId, w.lg), changes});
+    if (!r.ok) { if (r.badPasscode) store.set('zrc-pass', ''); throw new Error(r.error); }
+    store.set('zrc-pass', pass);
+    setParlays(r.parlays);
+    Object.assign(PL, {state: 'done', editing: false, msg: `Saved ${w.season} Week ${w.week}.`});
+  } catch (e) {
+    PL.error = e instanceof TypeError ? 'Could not reach the parlay sheet. Your entries are still here; try again.' : e.message;
+  }
+  PL.saving = false;
+  if (S.tab === 'parlay') drawParlay();
+}
+
+function viewParlay() {
+  const title = `<h2 class="section-title">${esc(T.parlayTitle || 'Parlay Tracker')}</h2>`;
+  if (S.historyState !== 'done') return title + `<div class="loading">Checking old tickets…</div>`;
+  const weeks = parlayWeeks(), lg = S.lg;
+  if (!weeks.length) return title + `<div class="empty">The first parlay is set once a week's scores are final.</div>`;
+  const now = weeks[0], p = PL.rows[now.key], st = parlayStatus(p, now.lg.size);
+  const by = {};
+  const rowFor = o => by[o] = by[o] || {owner: o, placed: 0, hit: 0, miss: 0};
+  Object.values(lg.teams).forEach(t => rowFor(t.owner));
+  weeks.forEach(w => { rowFor(w.owner).placed++; });
+
+  // near misses: the ones from before this tab existed, then every settled parlay
+  const near = {1: [], 2: [], 3: []};
+  let hitN = 0, won = 0;
+  weeks.forEach(w => {
+    const q = PL.rows[w.key];
+    if (!q) return;
+    const s = parlayStatus(q, w.lg.size);
+    Object.entries(q.legs || {}).forEach(([o, l]) => { if (l.result === 'hit') rowFor(o).hit++; if (l.result === 'miss') rowFor(o).miss++; });
+    if (s.state === 'hit') { hitN++; won += q.payout ?? payoutFromOdds(q.odds) ?? 0; }
+    if (s.done && near[s.misses.length]) near[s.misses.length].push({w, misses: s.misses});
+  });
+  (pcfg().pastNearMisses || []).forEach(m => { if (near[m.owners.length]) near[m.owners.length].push({misses: m.owners.map(owner => ({owner}))}); });
+
+  const board = Object.values(by).sort((a, b) => (b.placed - a.placed) || ownerTeamName(a.owner).localeCompare(ownerTeamName(b.owner)));
+  const years = [...new Set(weeks.map(w => w.season))];
+  const canEdit = PL.state === 'done';
+  const conn = PL.state === 'off' ? `<div class="empty">Leg entry opens once the league's parlay sheet is connected.</div>`
+    : PL.state === 'error' ? `<div class="error">Couldn't load saved parlays. Money totals below are still right; legs will show when the sheet answers.</div>`
+    : PL.state === 'idle' ? `<div class="loading">Loading saved parlays…</div>` : '';
+
+  return `${title}${stamp()}
+    <div class="parlay-tiles card pad">
+      <div><b class="num">${cash(weeks.length * stake())}</b><span>League spent</span></div>
+      <div><b class="num">${weeks.length}</b><span>Parlays</span></div>
+      <div><b class="num">${hitN}</b><span>Hits logged</span></div>
+      <div><b class="num">${cash(won)}</b><span>Won</span></div>
+    </div>
+    ${PL.msg ? `<div class="saved" role="status">${esc(PL.msg)}</div>` : ''}
+    <h3 class="sub-title">${now.season} Week ${now.week} parlay</h3>
+    <div class="card pad">
+      <div class="parlay-head"><div><div class="small muted">Has to place it</div><div class="punish-who">${esc(mgr(now.teamId, now.lg))}</div>
+        <div class="small muted">${esc(ownerNames(now.teamId, now.lg))} · low score in Week ${now.lowWeek} (${f2(now.score)})</div></div>
+        <span class="tag leg-${st.state === 'lost' ? 'miss' : st.state}">${esc(st.text)}</span></div>
+      ${oddsRow(p, now.lg.size)}
+      ${legRows(p, now.lg)}
+      ${canEdit && !PL.editing ? `<div class="form-actions"><button class="btn" data-pl="edit" data-key="${now.key}">Enter legs or results</button></div>` : ''}
+    </div>
+    ${conn}
+    ${PL.editing ? `<h3 class="sub-title">Enter a parlay</h3>${parlayForm(weeks)}` : ''}
+
+    <h3 class="sub-title">Spent and leg records</h3>
+    <div class="card table-wrap"><table class="wrap-cells parlay-board"><thead><tr><th>Team</th><th class="r">Placed</th><th class="r">Spent</th><th class="r">Legs</th></tr></thead><tbody>
+      ${board.map(r => `<tr><td>${teamWho(r.owner)}</td><td class="r">${r.placed}</td><td class="r num">${cash(r.placed * stake())}</td><td class="r num">${r.hit}-${r.miss}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="small muted">Spending covers ${years[years.length - 1]} to ${years[0]}, at ${cash(stake())} for each weekly low score, including this week's. Leg records start with the first parlay saved here. Pushes and voids don't count.</p>
+
+    <h3 class="sub-title">So close</h3>
+    <div class="grid grid-3">${[1, 2, 3].map(n => `<div class="card pad"><div class="near-n num">${near[n].length}</div>
+      <div class="near-l">${n} leg${n > 1 ? 's' : ''} away</div>
+      ${near[n].map(x => `<div class="near">${x.w ? `<div class="small muted">${x.w.season} Week ${x.w.week}</div>` : ''}
+        ${x.misses.map(m => `<div>${teamWho(m.owner)}${m.bet ? `<div>${esc(m.bet)}</div>` : ''}</div>`).join('')}</div>`).join('')}</div>`).join('')}</div>
+
+    <h3 class="sub-title">Every parlay</h3>
+    <div class="grid">${years.map(y => `<details class="card season-log" data-det="y${y}" ${S.open.has('y' + y) ? 'open' : ''}>
+      <summary><b>${y}</b> <span class="muted small">${weeks.filter(w => w.season === y).length} parlays · ${cash(weeks.filter(w => w.season === y).length * stake())}</span></summary>
+      ${weeks.filter(w => w.season === y).map(w => {
+        const q = PL.rows[w.key], s = parlayStatus(q, w.lg.size), k = 'p' + w.key;
+        return `<details class="week-log" data-det="${k}" ${S.open.has(k) ? 'open' : ''}><summary><span>Wk ${w.week}</span><b>${esc(mgr(w.teamId, w.lg))}</b>
+          ${s.state === 'none' ? '' : `<span class="tag leg-${s.state === 'lost' ? 'miss' : s.state}">${esc(s.text)}</span>`}</summary>
+          <div class="pad">${q ? oddsRow(q, w.lg.size) + legRows(q, w.lg) : '<p class="muted small" style="margin:0">No legs on file for this week.</p>'}
+          ${q && q.updatedBy ? `<p class="small muted">Last saved by ${esc(q.updatedBy)}, ${esc(new Date(q.updatedAt).toLocaleDateString())}</p>` : ''}
+          ${canEdit && !PL.editing ? `<button class="more" data-pl="edit" data-key="${w.key}">Edit this week</button>` : ''}</div></details>`;
+      }).join('')}</details>`).join('')}</div>`;
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pl]');
+  if (!b) return;
+  if (b.dataset.pl === 'cancel') { PL.editing = false; PL.error = ''; drawParlay(); return; }
+  openParlayForm(b.dataset.key);
+  document.getElementById('parlay-form').scrollIntoView({block: 'start'});
+});
+document.addEventListener('submit', e => { if (e.target.id === 'parlay-form') { e.preventDefault(); saveParlay(); } });
+document.addEventListener('input', e => {
+  if (!PL.editing) return;
+  const el = e.target;
+  if (el.dataset.leg) PL.draft.legs[el.dataset.leg][el.dataset.f] = el.value;
+  else if (el.id === 'pl-payout') PL.draft.payout = el.value;
+  else if (el.id === 'pl-pass') store.set('zrc-pass', el.value.trim());
+  else if (el.id === 'pl-me') store.set('zrc-me', el.value);
+  else if (el.id === 'pl-odds') {
+    PL.draft.odds = el.value;
+    const o = +el.value.replace(/[,\s]/g, '');
+    const pay = Math.abs(o) >= 100 ? payoutFromOdds(o) : null;
+    PL.draft.payout = pay ?? '';
+    $('#pl-payout').value = PL.draft.payout;
+  }
+});
+document.addEventListener('change', e => { if (e.target.id === 'pl-week') openParlayForm(e.target.value); });
+document.addEventListener('toggle', e => {
+  const k = e.target.dataset && e.target.dataset.det;
+  if (k) { if (e.target.open) S.open.add(k); else S.open.delete(k); }
+}, true);
+
 /* ---------------- events ---------------- */
 function setTab(tab, push = true) {
   S.tab = tab;
   if (push) history.replaceState(null, '', '#' + tab);
-  if (['history', 'managers', 'winnings'].includes(tab)) loadHistory();
+  if (['history', 'managers', 'winnings', 'parlay'].includes(tab)) loadHistory();
   if (tab === 'donut') loadDonutHistory();
+  if (tab === 'parlay') loadParlays();
   render();
   window.scrollTo({top: Math.min(window.scrollY, $('.tabs-bar').offsetTop), behavior: 'instant'});
 }
@@ -1125,6 +1415,7 @@ async function refresh() {
     await loadBox(S.lg.currentMp, true);
     S.updated = new Date();
     render();
+    if (S.tab === 'parlay') loadParlays();
   } catch (e) { /* keep showing the last good data */ }
 }
 
@@ -1137,9 +1428,10 @@ async function start() {
     await loadBox(S.lg.currentMp);
     S.updated = new Date();
     render();
-    if (['history', 'managers', 'winnings'].includes(S.tab)) loadHistory();
+    if (['history', 'managers', 'winnings', 'parlay'].includes(S.tab)) loadHistory();
     else setTimeout(loadHistory, 1500);
     if (S.tab === 'donut') loadDonutHistory();
+    if (S.tab === 'parlay') loadParlays();
     setInterval(refresh, REFRESH_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   } catch (e) {

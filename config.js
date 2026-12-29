@@ -16,6 +16,8 @@ window.ZRC_CONFIG = {
     donutTab: "Donut Watch",
     donutSafe: "Safe from donut watch",
     hallOfShame: "Donut Hall of Shame",
+    parlayTab: "Parlay",
+    parlayTitle: "The Scratch-Off",
     pickTab: "Clerk's Pick",
     pickTitle: "The Overnight Clerk Picks",
     bracketTab: "Bracket",
@@ -40,8 +42,8 @@ window.ZRC_CONFIG = {
     "{7EA86EFB-8DD2-45FA-A86E-FB8DD225FA08}": { nickname: "", bio: "" },
     "{549BB426-7CC9-41D0-AD8F-C2F798260DDA}": { nickname: "", bio: "" },
     "{63B48687-B2FB-4E5E-BD06-BDB16B84CED6}": { nickname: "", bio: "" },
-    "{E50D5C43-2543-4108-8B6C-F56B88EBEDE2}": { nickname: "", bio: "" },
-    "{701CF8C1-563F-423B-80C1-8D217CAC485C}": { nickname: "", bio: "" },
+    "{E50D5C43-2543-4108-8B6C-F56B88EBEDE2}": { nickname: "CJ", bio: "" },
+    "{701CF8C1-563F-423B-80C1-8D217CAC485C}": { nickname: "CJ", bio: "" },
     "{4947BE9A-200D-4C9F-87BE-9A200DAC9F48}": { nickname: "", bio: "" },
     "{7FBB5196-41E5-4B98-BB51-9641E58B9808}": { nickname: "", bio: "" },
     "{36F838B6-4315-4A1F-B838-B643155A1FDD}": { nickname: "", bio: "" }
@@ -66,6 +68,19 @@ window.ZRC_CONFIG = {
     punishments: [
       { title: "The Beer Mile",     who: "regSeasonLast", description: "Chug a beer before each quarter mile." },
       { title: "The Tall-Boy Lap",  who: "finalLast",     description: "Chug a tall boy, then run a lap." }
+    ]
+  },
+
+  /* ---------- Weekly parlay ----------
+     Each week's lowest scorer places it the following week, one leg per team.
+     apiUrl: the Google Sheet web app link (see parlay-sheet/SETUP.md).
+     pastNearMisses: from before this tab existed. Owners are ESPN member ids. */
+  parlay: {
+    stake: 10,
+    apiUrl: "",
+    pastNearMisses: [
+      { owners: ["{E50D5C43-2543-4108-8B6C-F56B88EBEDE2}"] },   // CJ
+      { owners: ["{7FBB5196-41E5-4B98-BB51-9641E58B9808}"] }    // Jake
     ]
   },
 

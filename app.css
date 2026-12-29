@@ -185,6 +185,37 @@ table.wrap-cells td:first-child, table.wrap-cells td:last-child { white-space: n
 .punish-title { font-family: var(--font-display); font-size: 26px; line-height: 1.1; }
 .punish-who { font-weight: 800; font-size: 18px; }
 
+/* Parlay */
+.parlay-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; text-align: center; }
+.parlay-tiles b { display: block; font-size: 22px; line-height: 1.2; }
+.parlay-tiles span { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 800; }
+.parlay-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.parlay-kv { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: 12px 0; }
+.leg { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.tag.leg-hit { background: var(--win); color: #fff; border-color: transparent; }
+.tag.leg-miss { background: var(--loss); color: #fff; border-color: transparent; }
+.btn { border: 0; border-radius: 8px; background: var(--brand); color: var(--brand-ink); font-weight: 700; padding: 11px 18px; }
+.btn:disabled { opacity: .6; cursor: default; }
+.form-actions { display: flex; align-items: center; gap: 16px; margin-top: 14px; }
+.form-actions .more { margin: 0; padding: 11px 4px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.form-grid label { font-size: 12.5px; font-weight: 700; }
+#parlay-form input, #parlay-form select { display: block; width: 100%; min-width: 0; font: inherit; font-size: 16px; font-weight: 400; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+#parlay-form { scroll-margin-top: 60px; }
+#parlay-form .error { margin-top: 12px; }
+.leg-edit { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr) 130px; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.leg-edit:last-of-type { margin-bottom: 8px; }
+.saved { margin-top: 12px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--win); color: var(--win); font-weight: 700; background: var(--surface); }
+table.parlay-board td:first-child { white-space: normal; }
+.near-n { font-size: 32px; line-height: 1; font-weight: 700; }
+.near-l { font-weight: 800; margin: 2px 0 6px; }
+.near { border-top: 1px solid var(--line); padding: 8px 0; font-size: 13.5px; overflow-wrap: anywhere; }
+.season-log > summary { padding: 12px 14px; cursor: pointer; }
+.week-log { border-top: 1px solid var(--line); }
+.week-log > summary { padding: 10px 14px; cursor: pointer; font-size: 13.5px; }
+.week-log > summary span:first-child { display: inline-block; width: 48px; color: var(--muted); }
+.week-log > summary .tag { margin-left: 8px; }
+
 footer { text-align: center; font-size: 12px; color: var(--muted); padding: 20px 0 30px; }
 
 @media (max-width: 600px) {
@@ -192,5 +223,7 @@ footer { text-align: center; font-size: 12px; color: var(--muted); padding: 20px
   .mascot { width: 46px; height: 46px; }
   .lineups { grid-template-columns: 1fr; }
   .lineup + .lineup { border-left: 0; border-top: 1px solid var(--line); }
-  .stats { grid-template-columns: repeat(2, 1fr); }
+  .stats, .parlay-tiles { grid-template-columns: repeat(2, 1fr); }
+  .leg-edit { grid-template-columns: minmax(0, 1fr) 124px; }
+  .leg-edit > div { grid-column: 1 / -1; }
 }
