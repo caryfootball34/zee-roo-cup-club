@@ -77,7 +77,7 @@ window.ZRC_CONFIG = {
      pastNearMisses: from before this tab existed. Owners are ESPN member ids. */
   parlay: {
     stake: 10,
-    apiUrl: "",
+    apiUrl: "https://script.google.com/macros/s/AKfycbyAInCCMJUS8KYSzUdhGR4FVO62uO6L1jQdhdFSi4dKUWCrdmxz4gOXcxVSdxSTW7ySUg/exec",
     pastNearMisses: [
       { owners: ["{E50D5C43-2543-4108-8B6C-F56B88EBEDE2}"] },   // CJ
       { owners: ["{7FBB5196-41E5-4B98-BB51-9641E58B9808}"] }    // Jake

@@ -1,3 +1,5 @@
+/** @OnlyCurrentDoc Google only grants access to this one spreadsheet. */
+
 /* Zee Roo Cup Club parlay record. Paste this into a Google Sheet's Apps Script editor.
    Setup steps are in SETUP.md next to this file.
 
