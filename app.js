@@ -222,9 +222,12 @@ function payoutsFor(season, size) {
 /* ---------------- weekly box scores ---------------- */
 function spForMp(mp) {
   const lg = S.lg;
-  if (mp === lg.currentMp) return lg.sp;
   const per = lg.settings.scheduleSettings && lg.settings.scheduleSettings.matchupPeriods && lg.settings.scheduleSettings.matchupPeriods[mp];
-  return per && per.length ? per[per.length - 1] : mp;
+  const weeks = per && per.length ? per : [mp];
+  // After the championship ESPN's scoring week keeps climbing (18, 19) while the matchup stays put,
+  // so only use it when it really belongs to this matchup.
+  if (mp === lg.currentMp && weeks.includes(lg.sp)) return lg.sp;
+  return weeks[weeks.length - 1];
 }
 
 function gameFor(proId, sp) {
@@ -235,7 +238,7 @@ function gameFor(proId, sp) {
   const home = g.homeProTeamId === proId;
   const oppId = home ? g.awayProTeamId : g.homeProTeamId;
   const opp = S.pro[oppId] ? S.pro[oppId].abbrev : '';
-  return {opp, home, date: g.date, abbrev: p.abbrev};
+  return {id: String(g.id), opp, home, date: g.date};
 }
 function liveState(proId, sp, mp) {
   const g = gameFor(proId, sp);
@@ -243,10 +246,17 @@ function liveState(proId, sp, mp) {
   if (g.bye) return {state: 'bye', text: 'BYE'};
   const vs = (g.home ? 'vs ' : '@ ') + g.opp;
   if (mp < S.lg.currentMp) return {state: 'post', text: vs};
-  const ev = S.nfl[g.abbrev];
-  if (ev) return {state: ev.state, text: `${vs} · ${ev.state === 'pre' ? ev.when : ev.detail}`};
-  const done = g.date && g.date + 4 * 3600e3 < Date.now();
-  return {state: done ? 'post' : 'pre', text: vs};
+  // Looked up by game id: a result from another week can never be applied to this game.
+  const ev = S.nfl[g.id];
+  if (ev) return {state: ev.state, gameId: g.id, text: `${vs} · ${ev.state === 'pre' ? ev.when : ev.detail}`};
+  // No word from the scoreboard: go by kickoff time, and never call a game final on a guess.
+  return {state: g.date && g.date <= Date.now() ? 'in' : 'pre', gameId: g.id, text: vs};
+}
+// True once every NFL game in the week is confirmed final
+function weekFinal(sp, mp) {
+  if (mp < S.lg.currentMp) return true;
+  const ids = new Set(Object.values(S.pro).flatMap(t => (t.games[sp] || []).map(g => String(g.id))));
+  return ids.size > 0 && [...ids].every(id => S.nfl[id] && S.nfl[id].state === 'post');
 }
 
 function parseSide(side, sp, mp) {
@@ -277,7 +287,7 @@ function parseSide(side, sp, mp) {
 }
 
 async function loadBox(mp, force) {
-  if (S.boxes[mp] && !force && mp !== S.lg.currentMp) return S.boxes[mp];
+  if (S.boxes[mp] && !force && !S.boxes[mp].live) return S.boxes[mp];
   const sp = spForMp(mp);
   const d = await getJSON(
     leagueURL(S.season, ['mBoxscore', 'mMatchupScore', 'mScoreboard'], `&scoringPeriodId=${sp}`),
@@ -287,25 +297,29 @@ async function loadBox(mp, force) {
     id: g.id, mp, tier: g.playoffTierType || 'NONE', winner: g.winner,
     home: parseSide(g.home, sp, mp), away: parseSide(g.away, sp, mp)
   })).sort((a, b) => (TIER_ORDER[a.tier] ?? 9) - (TIER_ORDER[b.tier] ?? 9));
-  S.boxes[mp] = {mp, sp, matchups};
+  S.boxes[mp] = {mp, sp, matchups, live: mp === S.lg.currentMp};
   return S.boxes[mp];
 }
 
 async function loadNFL() {
   try {
-    const d = await getJSON(NFL_SB);
+    // Always ask for the league's own week. Left to itself the scoreboard keeps showing last week
+    // for a day or two after the fantasy league has moved on.
+    const d = await getJSON(`${NFL_SB}?dates=${S.season}&seasontype=2&week=${spForMp(S.lg.currentMp)}`);
     const map = {};
     (d.events || []).forEach(ev => {
       const c = ev.competitions[0];
       const st = ev.status.type;
       const when = new Date(ev.date).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'});
       const info = {
-        id: ev.id, name: ev.shortName, date: new Date(ev.date), state: st.state, detail: st.shortDetail, when,
+        id: String(ev.id), name: ev.shortName, date: new Date(ev.date), detail: st.shortDetail,
+        // postponed games come back as "post" but not completed: they haven't been played
+        state: st.state === 'post' && !st.completed ? 'pre' : st.state,
+        when: st.state === 'post' && !st.completed ? st.shortDetail : when,
         network: c.broadcasts && c.broadcasts[0] && c.broadcasts[0].names ? c.broadcasts[0].names[0] : '',
-        odds: c.odds && c.odds[0] ? c.odds[0].details : '',
-        teams: c.competitors.map(x => x.team.abbreviation.toUpperCase())
+        odds: c.odds && c.odds[0] ? c.odds[0].details : ''
       };
-      info.teams.forEach(a => { map[a] = info; });
+      map[info.id] = info;
     });
     S.nfl = map;
   } catch (e) { /* the NFL scoreboard is a bonus; ignore failures */ }
@@ -474,7 +488,7 @@ function viewLive() {
     .flatMap(s => s.starters.map(p => ({...p, owner: s.teamId})));
   const events = {};
   starters.forEach(p => {
-    const ev = S.nfl[p.proAbbr];
+    const ev = S.nfl[p.live.gameId];
     if (!ev || ev.state === 'post') return;
     (events[ev.id] = events[ev.id] || {ev, players: []}).players.push(p);
   });
@@ -960,20 +974,20 @@ function viewRules() {
 
 /* ---------------- Donut Watch ----------------
    League rule: a starter who finishes at 0 or below means a beer.
-   - "donut": game is final (or NFL bye, or an empty lineup slot) and points <= 0
+   - "donut": game is final and points <= 0. Byes and empty slots count once the week is over.
    - "watch": game in progress and points <= 0 */
-function donutsForSide(side) {
+function donutsForSide(side, over) {
   const out = [];
   side.starters.forEach(p => {
     const st = p.live.state;
     // ESPN only knows a player's current NFL team, so a traded player can look like he was on bye.
     // Anyone with points played, whatever the schedule says.
     if (p.pts > 0) return;
-    if (st === 'bye') out.push({...p, level: 'donut', why: 'NFL bye'});
+    if (st === 'bye') { if (over) out.push({...p, level: 'donut', why: 'NFL bye'}); }
     else if (st === 'post' && p.pts <= 0) out.push({...p, level: 'donut', why: p.pts < 0 ? 'Negative' : 'Final'});
     else if (st === 'in' && p.pts <= 0) out.push({...p, level: 'watch', why: p.live.text});
   });
-  // empty starting slots are an automatic donut
+  if (!over) return out;
   const counts = (S.lg.settings.rosterSettings && S.lg.settings.rosterSettings.lineupSlotCounts) || {};
   Object.entries(counts).forEach(([slot, n]) => {
     slot = +slot;
@@ -984,15 +998,16 @@ function donutsForSide(side) {
   return out;
 }
 function donutsForBox(box) {
+  const over = weekFinal(box.sp, box.mp);
   return box.matchups.flatMap(m => [m.home, m.away]).filter(Boolean)
-    .map(side => ({teamId: side.teamId, list: donutsForSide(side)}));
+    .map(side => ({teamId: side.teamId, list: donutsForSide(side, over)}));
 }
 
 // Confirmed donuts for every finished week this season. Older weeks are cached in the browser.
 async function loadDonutHistory() {
-  if (S.donutHist && S.donutHist.state !== 'idle') return;
-  S.donutHist = {state: 'loading', weeks: {}};
   const cur = S.lg.currentMp;
+  if (S.donutHist && S.donutHist.cur === cur) return;
+  S.donutHist = {state: 'loading', weeks: {}, cur};
   const weeks = [];
   for (let mp = 1; mp < cur; mp++) weeks.push(mp);
   const key = mp => `zrc-donuts-v2-${S.season}-${mp}`;
@@ -1069,7 +1084,7 @@ function viewDonut() {
       <div><b class="num">${totW}</b><span>On watch now</span></div>
       <div><b>${totD ? '🍺'.repeat(Math.min(totD, 12)) : '—'}</b><span>Beers owed</span></div>
     </div>
-    <p class="small muted">🍩 = finished at 0 or below (or on an NFL bye, or an empty slot). 👀 = game in progress and still at 0 or below. Only starters count.</p>
+    <p class="small muted">🍩 = finished at 0 or below (byes and empty slots count once the week is over). 👀 = game in progress and still at 0 or below. Only starters count.</p>
     <div class="grid grid-2">${cards}${safeCard}</div>
 
     <h3 class="sub-title">${esc(T.hallOfShame || 'Donut Hall of Shame')} · ${lg.season}</h3>
@@ -1411,11 +1426,13 @@ window.addEventListener('hashchange', () => {
 async function refresh() {
   if (document.hidden) return;
   try {
-    await Promise.all([loadCore(), loadNFL()]);
+    await loadCore();
+    await loadNFL();
     await loadBox(S.lg.currentMp, true);
     S.updated = new Date();
     render();
     if (S.tab === 'parlay') loadParlays();
+    if (S.tab === 'donut') loadDonutHistory();
   } catch (e) { /* keep showing the last good data */ }
 }
 
@@ -1424,7 +1441,8 @@ async function start() {
   const h = location.hash.slice(1);
   if (h) S.tab = h;
   try {
-    await Promise.all([loadCore(), loadPro(), loadNFL()]);
+    await Promise.all([loadCore(), loadPro()]);
+    await loadNFL();
     await loadBox(S.lg.currentMp);
     S.updated = new Date();
     render();
